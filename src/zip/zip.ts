@@ -317,9 +317,16 @@ export async function unzipEntries(rawBytes: Uint8Array, options?: UnzipOptions)
                 entries.set(fileName, compressedData);
             } else if (compressionMethod === 8) {
                 const remaining = maxTotalBytes - totalUncompressed;
-                const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
-                totalUncompressed += uncompressed.byteLength;
-                entries.set(fileName, uncompressed);
+                try {
+                    const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
+                    totalUncompressed += uncompressed.byteLength;
+                    entries.set(fileName, uncompressed);
+                } catch (err) {
+                    if (err instanceof Error && err.message.includes('exceeds limit')) {
+                        throw err;
+                    }
+                    console.warn(`Failed to decompress ZIP entry ${fileName}:`, err);
+                }
             }
         }
 
@@ -366,9 +373,16 @@ export async function unzipEntries(rawBytes: Uint8Array, options?: UnzipOptions)
             entries.set(fileName, compressedData);
         } else if (compressionMethod === 8) {
             const remaining = maxTotalBytes - totalUncompressed;
-            const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
-            totalUncompressed += uncompressed.byteLength;
-            entries.set(fileName, uncompressed);
+            try {
+                const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
+                totalUncompressed += uncompressed.byteLength;
+                entries.set(fileName, uncompressed);
+            } catch (err) {
+                if (err instanceof Error && err.message.includes('exceeds limit')) {
+                    throw err;
+                }
+                console.warn(`Failed to decompress ZIP entry ${fileName}:`, err);
+            }
         }
     }
 
