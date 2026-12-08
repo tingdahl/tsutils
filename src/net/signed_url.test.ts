@@ -43,140 +43,160 @@ describe('signed_url generic helpers', () => {
   });
 
   describe('fetchSignedBinary', () => {
-    it('fetches binary payload from resolved signed URL', async () => {
+    it('fetches binary payload from resolved signed URL using bare fetch', async () => {
       const dummyData = new Uint8Array([1, 2, 3, 4]);
-      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-        if (url === '/api/doc') {
-          return {
-            ok: true,
-            json: async () => ({ url: 'https://storage.cloud/doc.bin' }),
-          };
-        }
-        if (url === 'https://storage.cloud/doc.bin') {
-          return {
-            ok: true,
-            arrayBuffer: async () => dummyData.buffer,
-          };
-        }
-        return { ok: false };
+      const mockApiFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ url: 'https://storage.cloud/doc.bin' }),
       });
-
-      const bytes = await fetchSignedBinary('/api/doc', { fetchFn: mockFetch as any });
-      expect(bytes).toEqual(dummyData);
+      const prevFetch = globalThis.fetch;
+      const storageFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        arrayBuffer: async () => dummyData.buffer,
+      });
+      globalThis.fetch = storageFetch as any;
+      try {
+        const bytes = await fetchSignedBinary('/api/doc', { fetchFn: mockApiFetch as any });
+        expect(bytes).toEqual(dummyData);
+        expect(mockApiFetch).toHaveBeenCalledTimes(1);
+        expect(mockApiFetch).toHaveBeenCalledWith('/api/doc');
+        expect(storageFetch).toHaveBeenCalledWith('https://storage.cloud/doc.bin');
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
 
     it('returns null if storage fetch fails', async () => {
-      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-        if (url === '/api/doc') {
-          return {
-            ok: true,
-            json: async () => ({ url: 'https://storage.cloud/doc.bin' }),
-          };
-        }
-        return { ok: false, status: 404 };
+      const mockApiFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ url: 'https://storage.cloud/doc.bin' }),
       });
-
-      const bytes = await fetchSignedBinary('/api/doc', { fetchFn: mockFetch as any });
-      expect(bytes).toBeNull();
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({ ok: false, status: 404 }) as any;
+      try {
+        const bytes = await fetchSignedBinary('/api/doc', { fetchFn: mockApiFetch as any });
+        expect(bytes).toBeNull();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
   });
 
   describe('fetchSignedProto', () => {
     it('decodes binary using provided decode function', async () => {
       const dummyData = new Uint8Array([10, 5, 104, 101, 108, 108, 111]);
-      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-        if (url === '/api/proto-url') {
-          return {
-            ok: true,
-            json: async () => ({ url: 'https://storage.cloud/entitlement.pb.br' }),
-          };
-        }
-        return {
-          ok: true,
-          arrayBuffer: async () => dummyData.buffer,
-        };
+      const mockApiFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ url: 'https://storage.cloud/entitlement.pb.br' }),
       });
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        arrayBuffer: async () => dummyData.buffer,
+      }) as any;
 
       const mockDecoder = vi.fn().mockImplementation((bytes: Uint8Array) => ({
         greeting: 'hello',
         len: bytes.length,
       }));
 
-      const result = await fetchSignedProto('/api/proto-url', mockDecoder, { fetchFn: mockFetch as any });
-      expect(result).toEqual({ greeting: 'hello', len: dummyData.length });
-      expect(mockDecoder).toHaveBeenCalledWith(dummyData);
+      try {
+        const result = await fetchSignedProto('/api/proto-url', mockDecoder, { fetchFn: mockApiFetch as any });
+        expect(result).toEqual({ greeting: 'hello', len: dummyData.length });
+        expect(mockDecoder).toHaveBeenCalledWith(dummyData);
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
 
     it('returns null when decoder throws', async () => {
       const dummyData = new Uint8Array([1, 2]);
-      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-        if (url === '/api/proto-url') {
-          return {
-            ok: true,
-            json: async () => ({ url: 'https://storage.cloud/bad.pb' }),
-          };
-        }
-        return {
-          ok: true,
-          arrayBuffer: async () => dummyData.buffer,
-        };
+      const mockApiFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ url: 'https://storage.cloud/bad.pb' }),
       });
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        arrayBuffer: async () => dummyData.buffer,
+      }) as any;
 
       const faultyDecoder = vi.fn().mockImplementation(() => {
         throw new Error('Invalid wire format');
       });
 
-      const result = await fetchSignedProto('/api/proto-url', faultyDecoder, { fetchFn: mockFetch as any });
-      expect(result).toBeNull();
+      try {
+        const result = await fetchSignedProto('/api/proto-url', faultyDecoder, { fetchFn: mockApiFetch as any });
+        expect(result).toBeNull();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
   });
 
   describe('fetchSignedJson', () => {
-    it('fetches and parses JSON from storage signed URL', async () => {
+    it('fetches and parses JSON from storage signed URL using bare fetch', async () => {
       const mockData = { items: [1, 2, 3] };
-      const mockFetch = vi.fn().mockImplementation(async (url: string) => {
-        if (url === '/api/json-url') {
-          return {
-            ok: true,
-            json: async () => ({ url: 'https://storage.cloud/data.json' }),
-          };
-        }
-        return {
-          ok: true,
-          json: async () => mockData,
-        };
+      const mockApiFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ url: 'https://storage.cloud/data.json' }),
       });
+      const prevFetch = globalThis.fetch;
+      const storageFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => mockData,
+      });
+      globalThis.fetch = storageFetch as any;
 
-      const result = await fetchSignedJson('/api/json-url', { fetchFn: mockFetch as any });
-      expect(result).toEqual(mockData);
+      try {
+        const result = await fetchSignedJson('/api/json-url', { fetchFn: mockApiFetch as any });
+        expect(result).toEqual(mockData);
+        expect(mockApiFetch).toHaveBeenCalledTimes(1);
+        expect(storageFetch).toHaveBeenCalledWith('https://storage.cloud/data.json');
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
   });
 
   describe('uploadToSignedUrl', () => {
-    it('uploads array buffer with content-type and returns response', async () => {
-      const mockFetch = vi.fn().mockResolvedValue({
+    it('uploads array buffer with content-type via bare fetch and returns response', async () => {
+      const ignoredAuthFetch = vi.fn();
+      const prevFetch = globalThis.fetch;
+      const rawFetch = vi.fn().mockResolvedValue({
         ok: true,
         status: 200,
       });
+      globalThis.fetch = rawFetch as any;
 
       const data = new Uint8Array([1, 2, 3, 4]);
-      const resp = await uploadToSignedUrl('https://storage.cloud/upload', data, 'application/octet-stream', { fetchFn: mockFetch as any });
-      expect(resp.ok).toBe(true);
-      expect(mockFetch).toHaveBeenCalledWith('https://storage.cloud/upload', expect.objectContaining({
-        method: 'PUT',
-      }));
+      try {
+        const resp = await uploadToSignedUrl('https://storage.cloud/upload', data, 'application/octet-stream', { fetchFn: ignoredAuthFetch as any });
+        expect(resp.ok).toBe(true);
+        expect(ignoredAuthFetch).not.toHaveBeenCalled();
+        expect(rawFetch).toHaveBeenCalledWith('https://storage.cloud/upload', expect.objectContaining({
+          method: 'PUT',
+        }));
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
 
     it('throws error when upload fails', async () => {
-      const mockFetch = vi.fn().mockResolvedValue({
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
         ok: false,
         status: 403,
         statusText: 'Forbidden',
-      });
+      }) as any;
 
       const data = new Uint8Array([1, 2, 3]);
-      await expect(uploadToSignedUrl('https://storage.cloud/upload', data, undefined, { fetchFn: mockFetch as any }))
-        .rejects.toThrow('Direct upload to storage failed: Forbidden');
+      try {
+        await expect(uploadToSignedUrl('https://storage.cloud/upload', data))
+          .rejects.toThrow('Direct upload to storage failed: Forbidden');
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
     });
   });
 

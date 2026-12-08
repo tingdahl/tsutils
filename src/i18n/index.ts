@@ -27,7 +27,9 @@ export class I18n {
         let text = this.translations[key] ?? defaultValue ?? key;
         if (replacements) {
             for (const [k, v] of Object.entries(replacements)) {
-                text = text.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+                const escapedKey = k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const replacement = String(v);
+                text = text.replace(new RegExp(`\\{${escapedKey}\\}`, 'g'), () => replacement);
             }
         }
         return text;

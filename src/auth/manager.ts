@@ -306,11 +306,33 @@ export class AuthManager<TUser = unknown> {
       this.onAuthChangedCallback(null);
     }
     if (redirectUrl && typeof window !== 'undefined') {
-      window.location.href = redirectUrl;
+      const safeTarget = sanitizeSameOriginRedirect(redirectUrl);
+      if (safeTarget) {
+        window.location.href = safeTarget;
+      }
     }
   }
 
   public logout(redirectUrl?: string): void {
     this.signout(redirectUrl);
   }
+}
+
+function sanitizeSameOriginRedirect(target: string): string | null {
+  const trimmed = target.trim();
+  if (!trimmed || /[\r\n\t\\]/.test(trimmed)) {
+    return null;
+  }
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed, window.location.origin);
+    if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin === window.location.origin) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
 }

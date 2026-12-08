@@ -121,10 +121,18 @@ export interface BuildLoginReturnToOptions {
 export function buildLoginReturnTo(options?: BuildLoginReturnToOptions): string {
   if (typeof window === 'undefined') return '';
   const currentUrl = options?.baseUrl || window.location.href;
-  const url = new URL(currentUrl);
+  const url = new URL(currentUrl, window.location.origin);
+  if (url.origin !== window.location.origin || (url.protocol !== 'http:' && url.protocol !== 'https:')) {
+    throw new Error('[tsutils/auth] Invalid cross-origin return_to baseUrl');
+  }
+
+  const hashInvite = url.hash ? new URLSearchParams(url.hash.slice(1)).get(PARAM_INVITE)?.trim() : '';
 
   // Clean sensitive parameters and fragment
   url.hash = '';
+  if (hashInvite && !url.searchParams.has(PARAM_INVITE)) {
+    url.searchParams.set(PARAM_INVITE, hashInvite);
+  }
   url.searchParams.delete(PARAM_TOKEN);
   url.searchParams.delete(PARAM_AUTH_ERROR);
   url.searchParams.delete('error');

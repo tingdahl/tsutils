@@ -347,4 +347,14 @@ describe("Invitations & InviteResult", () => {
     const returnToExplicit = buildLoginReturnTo({ mode: "" });
     expect(returnToExplicit).not.toContain("invite=");
   });
+
+  it("buildLoginReturnTo carries #invite= fragment into return_to query unless mode is empty string", () => {
+    window.location = new URL("http://localhost/console.html#invite=token-frag") as any;
+    const returnToInvite = buildLoginReturnTo();
+    expect(returnToInvite).toContain("invite=token-frag");
+    expect(returnToInvite).not.toContain("#");
+
+    const returnToSignIn = buildLoginReturnTo({ mode: "" });
+    expect(returnToSignIn).not.toContain("invite=");
+  });
 });

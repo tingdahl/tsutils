@@ -41,26 +41,29 @@ export function decodeTermsInfo(buf: Uint8Array): TermsContent {
   const result: TermsContent = { type: '', version: '', content: '' };
   let offset = 0;
   const decoder = new TextDecoder();
-  while (offset < buf.length) {
-    let tag = 0;
-    let shift = 0;
-    while (offset < buf.length) {
+
+  const readVarint = (): number | null => {
+    let val = 0;
+    let multiplier = 1;
+    for (let i = 0; i < 5; i++) {
+      if (offset >= buf.length) return null;
       const b = buf[offset++];
-      tag |= (b & 0x7f) << shift;
-      if ((b & 0x80) === 0) break;
-      shift += 7;
+      val += (b & 0x7f) * multiplier;
+      if (!Number.isSafeInteger(val) || val > 0x7fffffff) return null;
+      if ((b & 0x80) === 0) return val;
+      multiplier *= 128;
     }
-    const fieldNum = tag >>> 3;
+    return null;
+  };
+
+  while (offset < buf.length) {
+    const tag = readVarint();
+    if (tag === null) break;
+    const fieldNum = Math.floor(tag / 8);
     const wireType = tag & 0x7;
     if (wireType === 2) {
-      let len = 0;
-      let lenShift = 0;
-      while (offset < buf.length) {
-        const b = buf[offset++];
-        len |= (b & 0x7f) << lenShift;
-        if ((b & 0x80) === 0) break;
-        lenShift += 7;
-      }
+      const len = readVarint();
+      if (len === null || len < 0 || offset + len > buf.length) break;
       const bytes = buf.subarray(offset, offset + len);
       offset += len;
       const strVal = decoder.decode(bytes);
@@ -68,7 +71,7 @@ export function decodeTermsInfo(buf: Uint8Array): TermsContent {
       else if (fieldNum === 2) result.version = strVal;
       else if (fieldNum === 3) result.content = strVal;
     } else if (wireType === 0) {
-      while (offset < buf.length && (buf[offset++] & 0x80) !== 0) {}
+      if (readVarint() === null) break;
     } else {
       break;
     }

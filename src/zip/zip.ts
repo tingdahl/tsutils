@@ -197,14 +197,69 @@ export class ZipWriter {
     }
 }
 
+export const DEFAULT_MAX_UNZIP_BYTES = 64 * 1024 * 1024;
+
+export interface UnzipOptions {
+    maxTotalBytes?: number;
+}
+
+function sanitizeZipEntryName(name: string): string | null {
+    if (!name || name.includes('\0') || name.includes('\\') || name.startsWith('/')) {
+        return null;
+    }
+    const parts = name.split('/');
+    for (const part of parts) {
+        if (part === '..' || part === '.') {
+            return null;
+        }
+    }
+    return name;
+}
+
+async function readDeflateStreamWithLimit(
+    compressedData: Uint8Array,
+    remainingBudget: number
+): Promise<Uint8Array> {
+    const stream = new ReadableStream({
+        start(controller) {
+            controller.enqueue(compressedData);
+            controller.close();
+        }
+    }).pipeThrough(new DecompressionStream('deflate-raw'));
+
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > remainingBudget) {
+            await reader.cancel();
+            throw new Error(`ZIP uncompressed size exceeds limit (${remainingBudget} bytes remaining)`);
+        }
+        chunks.push(value);
+    }
+
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+        out.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return out;
+}
+
 /**
  * Unzips entries from a ZIP binary ArrayBuffer using standard DecompressionStream.
- * Zero external npm dependencies.
+ * Zero external npm dependencies. Enforces uncompressed total byte limits and safe paths.
  */
-export async function unzipEntries(rawBytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+export async function unzipEntries(rawBytes: Uint8Array, options?: UnzipOptions): Promise<Map<string, Uint8Array>> {
     const entries = new Map<string, Uint8Array>();
     if (rawBytes.length < 22) return entries;
 
+    const maxTotalBytes = options?.maxTotalBytes ?? DEFAULT_MAX_UNZIP_BYTES;
+    let totalUncompressed = 0;
     const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
 
     // 1. Locate End of Central Directory (EOCD) record (0x06054b50)
@@ -234,9 +289,12 @@ export async function unzipEntries(rawBytes: Uint8Array): Promise<Map<string, Ui
             const localHeaderOffset = view.getUint32(cdPos + 42, true);
 
             const fileNameBytes = rawBytes.subarray(cdPos + 46, cdPos + 46 + fileNameLength);
-            const fileName = new TextDecoder().decode(fileNameBytes);
+            const rawFileName = new TextDecoder().decode(fileNameBytes);
 
             cdPos += 46 + fileNameLength + extraFieldLength + fileCommentLength;
+
+            const fileName = sanitizeZipEntryName(rawFileName);
+            if (!fileName) continue;
 
             // Read data offset from local header
             if (localHeaderOffset + 30 > rawBytes.length) continue;
@@ -252,22 +310,16 @@ export async function unzipEntries(rawBytes: Uint8Array): Promise<Map<string, Ui
             const compressedData = rawBytes.subarray(dataOffset, dataEnd);
 
             if (compressionMethod === 0) {
-                // Stored
+                if (totalUncompressed + compressedData.byteLength > maxTotalBytes) {
+                    throw new Error(`ZIP uncompressed size exceeds limit (${maxTotalBytes} bytes)`);
+                }
+                totalUncompressed += compressedData.byteLength;
                 entries.set(fileName, compressedData);
             } else if (compressionMethod === 8) {
-                // Deflate
-                try {
-                    const stream = new ReadableStream({
-                        start(controller) {
-                            controller.enqueue(compressedData);
-                            controller.close();
-                        }
-                    }).pipeThrough(new DecompressionStream('deflate-raw'));
-                    const uncompressedBuffer = await new Response(stream).arrayBuffer();
-                    entries.set(fileName, new Uint8Array(uncompressedBuffer));
-                } catch (e) {
-                    console.warn(`Failed to decompress ZIP entry "${fileName}":`, e);
-                }
+                const remaining = maxTotalBytes - totalUncompressed;
+                const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
+                totalUncompressed += uncompressed.byteLength;
+                entries.set(fileName, uncompressed);
             }
         }
 
@@ -290,7 +342,7 @@ export async function unzipEntries(rawBytes: Uint8Array): Promise<Map<string, Ui
         const extraFieldLength = view.getUint16(offset + 28, true);
 
         const fileNameBytes = rawBytes.subarray(offset + 30, offset + 30 + fileNameLength);
-        const fileName = new TextDecoder().decode(fileNameBytes);
+        const rawFileName = new TextDecoder().decode(fileNameBytes);
 
         const dataOffset = offset + 30 + fileNameLength + extraFieldLength;
         const dataEnd = dataOffset + compressedSize;
@@ -299,26 +351,25 @@ export async function unzipEntries(rawBytes: Uint8Array): Promise<Map<string, Ui
             break;
         }
 
+        offset = dataEnd;
+
+        const fileName = sanitizeZipEntryName(rawFileName);
+        if (!fileName) continue;
+
         const compressedData = rawBytes.subarray(dataOffset, dataEnd);
 
         if (compressionMethod === 0) {
+            if (totalUncompressed + compressedData.byteLength > maxTotalBytes) {
+                throw new Error(`ZIP uncompressed size exceeds limit (${maxTotalBytes} bytes)`);
+            }
+            totalUncompressed += compressedData.byteLength;
             entries.set(fileName, compressedData);
         } else if (compressionMethod === 8) {
-            try {
-                const stream = new ReadableStream({
-                    start(controller) {
-                        controller.enqueue(compressedData);
-                        controller.close();
-                    }
-                }).pipeThrough(new DecompressionStream('deflate-raw'));
-                const uncompressedBuffer = await new Response(stream).arrayBuffer();
-                entries.set(fileName, new Uint8Array(uncompressedBuffer));
-            } catch (e) {
-                console.warn(`Failed to decompress ZIP entry "${fileName}":`, e);
-            }
+            const remaining = maxTotalBytes - totalUncompressed;
+            const uncompressed = await readDeflateStreamWithLimit(compressedData, remaining);
+            totalUncompressed += uncompressed.byteLength;
+            entries.set(fileName, uncompressed);
         }
-
-        offset = dataEnd;
     }
 
     return entries;

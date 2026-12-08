@@ -38,8 +38,10 @@ export async function fetchSignedBinary(
   const url = await fetchSignedUrl(endpoint, options);
   if (!url) return null;
   try {
-    const fetcher = options?.fetchFn || (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch);
-    const resp = await fetcher(url);
+    // Security (F-21): Step-2 download to presigned storage URL must use bare fetch
+    // so an auth-injecting options.fetchFn never forwards Authorization headers to S3.
+    const rawFetch = typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
+    const resp = await rawFetch(url);
     if (!resp.ok) return null;
     const buffer = await resp.arrayBuffer();
 
@@ -111,8 +113,10 @@ export async function uploadToSignedUrl(
     }
   }
 
-  const fetcher = options?.fetchFn || (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch);
-  const response = await fetcher(uploadUrl, {
+  // Security (F-21): Direct upload to presigned storage URL must use bare fetch
+  // so auth-injecting wrappers cannot forward Authorization headers to S3.
+  const rawFetch = typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
+  const response = await rawFetch(uploadUrl, {
     method: 'PUT',
     headers,
     body: bodyData,
@@ -156,8 +160,9 @@ export async function fetchSignedJson<T = any>(
   const url = await fetchSignedUrl(endpoint, options);
   if (!url) return null;
   try {
-    const fetcher = options?.fetchFn || (typeof window !== 'undefined' ? window.fetch.bind(window) : fetch);
-    const resp = await fetcher(url);
+    // Security (F-21): Step-2 JSON fetch from presigned URL must use bare fetch.
+    const rawFetch = typeof window !== 'undefined' ? window.fetch.bind(window) : fetch;
+    const resp = await rawFetch(url);
     if (!resp.ok) return null;
     return (await resp.json()) as T;
   } catch {
