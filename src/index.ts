@@ -10,3 +10,4 @@ export * from './auth/index.js';
 export * from './device/index.js';
 export * from './terms/index.js';
 export * from './tools/index.js';
+export * from './e2e/index.js';
