@@ -82,7 +82,7 @@ describe('e2e helpers', () => {
         expect(getApiUrl('/api/v1/health', 'http://127.0.0.1:8080/')).toBe('http://127.0.0.1:8080/api/v1/health');
     });
 
-    it('waitForBackendHealth polls until status ok/healthy and fails after maxAttempts', async () => {
+    it('waitForBackendHealth polls until exact status "ok" and fails after maxAttempts', async () => {
         const getMock = vi.fn()
             .mockRejectedValueOnce(new Error('ECONNREFUSED'))
             .mockResolvedValueOnce({
@@ -123,7 +123,89 @@ describe('e2e helpers', () => {
                 delayMs: 0,
                 logger: () => {},
             })
-        ).rejects.toThrow(/did not become healthy/);
+        ).rejects.toThrow(/did not become healthy.*HTTP 500/);
+    });
+
+    it('waitForBackendHealth rejects non-canonical status spellings ("OK", "healthy", "Healthy")', async () => {
+        for (const badStatus of ['OK', 'healthy', 'Healthy']) {
+            const logs: string[] = [];
+            const payload = { status: badStatus, version: 'abc123' };
+            const req: E2ERequestContextLike = {
+                get: vi.fn().mockResolvedValue({
+                    ok: () => true,
+                    status: () => 200,
+                    headers: () => ({}),
+                    json: async () => payload,
+                    text: async () => JSON.stringify(payload),
+                }),
+            };
+
+            await expect(
+                waitForBackendHealth(req, 'http://127.0.0.1:8080/api/v1/health', {
+                    maxAttempts: 2,
+                    delayMs: 0,
+                    logger: (msg) => logs.push(msg),
+                })
+            ).rejects.toThrow(new RegExp(`expected status "ok"`));
+
+            expect(req.get).toHaveBeenCalledTimes(2);
+            expect(logs[0]).toContain(JSON.stringify(payload));
+            expect(logs[1]).toContain(JSON.stringify(payload));
+        }
+    });
+
+    it('waitForBackendHealth logs and surfaces non-JSON HTTP 200 payloads before retrying or succeeding', async () => {
+        const logs: string[] = [];
+        const req: E2ERequestContextLike = {
+            get: vi.fn()
+                .mockResolvedValueOnce({
+                    ok: () => true,
+                    status: () => 200,
+                    headers: () => ({}),
+                    json: async () => {
+                        throw new SyntaxError('Unexpected token <');
+                    },
+                    text: async () => '<html>error</html>',
+                })
+                .mockResolvedValueOnce({
+                    ok: () => true,
+                    status: () => 200,
+                    headers: () => ({}),
+                    json: async () => ({ status: 'ok' }),
+                    text: async () => '{"status":"ok"}',
+                }),
+        };
+
+        await waitForBackendHealth(req, 'http://127.0.0.1:8080/api/v1/health', {
+            maxAttempts: 2,
+            delayMs: 0,
+            logger: (msg) => logs.push(msg),
+        });
+
+        expect(req.get).toHaveBeenCalledTimes(2);
+        expect(logs[0]).toContain('HTTP 200');
+        expect(logs[0]).toContain('<html>error</html>');
+        expect(logs[0]).toContain('expected status "ok"');
+        expect(logs[1]).toContain('Backend is healthy');
+
+        const failingNonJsonReq: E2ERequestContextLike = {
+            get: vi.fn().mockResolvedValue({
+                ok: () => true,
+                status: () => 200,
+                headers: () => ({}),
+                json: async () => {
+                    throw new SyntaxError('Unexpected token <');
+                },
+                text: async () => '<html>error</html>',
+            }),
+        };
+        await expect(
+            waitForBackendHealth(failingNonJsonReq, 'http://127.0.0.1:8080/api/v1/health', {
+                maxAttempts: 1,
+                delayMs: 0,
+                logger: () => {},
+            })
+        ).rejects.toThrow(/<html>error<\/html>.*expected status "ok"/);
     });
 
     it('mockOIDCLogin navigates to /start and retries on 5xx responses', async () => {

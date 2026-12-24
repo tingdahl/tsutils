@@ -94,8 +94,10 @@ export interface WaitForBackendHealthOptions {
     logger?: (message: string) => void;
 }
 
+export const EXPECTED_HEALTH_STATUS = 'ok';
+
 /**
- * Polls a backend health endpoint until it responds OK with {"status":"ok"} or {"status":"healthy"}.
+ * Polls a backend health endpoint until it responds with HTTP 2xx and exact {"status":"ok"}.
  */
 export async function waitForBackendHealth(
     request: E2ERequestContextLike,
@@ -106,6 +108,7 @@ export async function waitForBackendHealth(
     const delayMs = options.delayMs ?? 2000;
     const timeoutMs = options.timeoutMs ?? 15000;
     const log = options.logger ?? ((msg: string) => console.log(msg));
+    let lastFailure = '';
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const startTime = Date.now();
@@ -117,15 +120,23 @@ export async function waitForBackendHealth(
             const durationMs = Date.now() - startTime;
             if (resp.ok()) {
                 const body = await resp.json().catch(() => null);
-                if (body && (body.status === 'ok' || body.status === 'healthy')) {
+                if (body && body.status === EXPECTED_HEALTH_STATUS) {
                     log(`[E2E Global Setup] Backend is healthy at ${healthUrl} (${durationMs}ms, attempt ${attempt}/${maxAttempts}).`);
                     return;
                 }
+                const rawPreview = body !== null
+                    ? JSON.stringify(body)
+                    : await resp.text().catch(() => '<unreadable body>');
+                const preview = rawPreview.length > 200 ? `${rawPreview.slice(0, 200)}...` : rawPreview;
+                lastFailure = `HTTP ${resp.status()} with unexpected payload ${preview} (expected status "${EXPECTED_HEALTH_STATUS}")`;
+                log(`[E2E Global Setup] Backend responded with ${lastFailure} (${durationMs}ms, attempt ${attempt}/${maxAttempts})...`);
             } else {
-                log(`[E2E Global Setup] Backend responded with HTTP ${resp.status()} (${durationMs}ms, attempt ${attempt}/${maxAttempts})...`);
+                lastFailure = `HTTP ${resp.status()}`;
+                log(`[E2E Global Setup] Backend responded with ${lastFailure} (${durationMs}ms, attempt ${attempt}/${maxAttempts})...`);
             }
         } catch (err: any) {
             const durationMs = Date.now() - startTime;
+            lastFailure = err?.message || err?.name || String(err);
             log(`[E2E Global Setup] Waiting for backend (${err?.name || 'Error'}: ${durationMs}ms, attempt ${attempt}/${maxAttempts})...`);
         }
 
@@ -134,7 +145,9 @@ export async function waitForBackendHealth(
         }
     }
 
-    throw new Error(`[E2E Global Setup] Backend did not become healthy at ${healthUrl} after ${maxAttempts} attempts`);
+    throw new Error(
+        `[E2E Global Setup] Backend did not become healthy at ${healthUrl} after ${maxAttempts} attempts${lastFailure ? `: ${lastFailure}` : ''}`
+    );
 }
 
 export interface MockOIDCLoginOptions {
