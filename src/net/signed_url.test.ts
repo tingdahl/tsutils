@@ -198,6 +198,95 @@ describe('signed_url generic helpers', () => {
         globalThis.fetch = prevFetch;
       }
     });
+
+    it('materializes Blob and typed-array views into ArrayBuffer and attaches SHA-256 checksum on relative URLs', async () => {
+      const prevFetch = globalThis.fetch;
+      let sentBody: unknown;
+      let sentHeaders: Record<string, string> = {};
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        sentBody = init?.body;
+        sentHeaders = (init?.headers || {}) as Record<string, string>;
+        return { ok: true, status: 200 };
+      }) as any;
+
+      try {
+        const pdfBlob = new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])], { type: 'application/pdf' });
+        await uploadToSignedUrl('/_storage/companies/1/files/1', pdfBlob, pdfBlob.type);
+        expect(sentBody instanceof ArrayBuffer).toBe(true);
+        expect((sentBody as ArrayBuffer).byteLength).toBe(4);
+        expect(sentHeaders['Content-Type']).toBe('application/pdf');
+        expect(sentHeaders['x-amz-checksum-sha256']).toBeDefined();
+
+        const backing = new Uint8Array([0, 1, 2, 3, 4, 5]);
+        const view = backing.subarray(2, 5);
+        await uploadToSignedUrl('/_storage/companies/1/files/2', view, 'application/octet-stream');
+        expect(sentBody instanceof ArrayBuffer).toBe(true);
+        expect(Array.from(new Uint8Array(sentBody as ArrayBuffer))).toEqual([2, 3, 4]);
+        expect(sentHeaders['x-amz-checksum-sha256']).toBeDefined();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    it('omits x-amz-checksum-sha256 for AWS SigV4 presigned URLs that do not sign it', async () => {
+      const prevFetch = globalThis.fetch;
+      let sentBody: unknown;
+      let sentHeaders: Record<string, string> = {};
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        sentBody = init?.body;
+        sentHeaders = (init?.headers || {}) as Record<string, string>;
+        return { ok: true, status: 200 };
+      }) as any;
+
+      const url = 'https://s3.nl-ams.scw.cloud/bucket/companies/1/files/1?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=key%2F20261225%2Fnl-ams%2Fs3%2Faws4_request&X-Amz-Date=20261225T081806Z&X-Amz-Expires=300&X-Amz-SignedHeaders=content-type%3Bhost&X-Amz-Signature=deadbeef';
+      const pdfBlob = new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46])], { type: 'application/pdf' });
+      try {
+        await uploadToSignedUrl(url, pdfBlob, 'application/pdf');
+        expect(sentBody instanceof ArrayBuffer).toBe(true);
+        expect(sentHeaders['Content-Type']).toBe('application/pdf');
+        expect(sentHeaders['x-amz-checksum-sha256']).toBeUndefined();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    it('includes x-amz-checksum-sha256 for AWS SigV4 presigned URLs that explicitly sign it', async () => {
+      const prevFetch = globalThis.fetch;
+      let sentHeaders: Record<string, string> = {};
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        sentHeaders = (init?.headers || {}) as Record<string, string>;
+        return { ok: true, status: 200 };
+      }) as any;
+
+      const url = 'https://s3.nl-ams.scw.cloud/bucket/key?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-SignedHeaders=content-type%3Bhost%3Bx-amz-checksum-sha256&X-Amz-Signature=deadbeef';
+      const data = new TextEncoder().encode('Signed checksum payload');
+      try {
+        await uploadToSignedUrl(url, data, 'text/plain');
+        expect(sentHeaders['Content-Type']).toBe('text/plain');
+        expect(sentHeaders['x-amz-checksum-sha256']).toBeDefined();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
+
+    it('omits x-amz-checksum-sha256 for GCS V4 presigned URLs that do not sign it', async () => {
+      const prevFetch = globalThis.fetch;
+      let sentHeaders: Record<string, string> = {};
+      globalThis.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+        sentHeaders = (init?.headers || {}) as Record<string, string>;
+        return { ok: true, status: 200 };
+      }) as any;
+
+      const url = 'https://storage.googleapis.com/bucket/key?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-SignedHeaders=content-type%3Bhost&X-Goog-Signature=deadbeef';
+      const data = new TextEncoder().encode('GCS payload');
+      try {
+        await uploadToSignedUrl(url, data, 'application/pdf');
+        expect(sentHeaders['Content-Type']).toBe('application/pdf');
+        expect(sentHeaders['x-amz-checksum-sha256']).toBeUndefined();
+      } finally {
+        globalThis.fetch = prevFetch;
+      }
+    });
   });
 
   describe('fetchSignedUrlData', () => {

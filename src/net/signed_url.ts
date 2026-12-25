@@ -69,9 +69,53 @@ export async function fetchSignedBinary(
   }
 }
 
+const PRESIGNED_CLOUD_QUERY_PARAMS = new Set([
+  'x-amz-signedheaders',
+  'x-goog-signedheaders',
+  'x-amz-algorithm',
+  'x-amz-signature',
+  'x-goog-algorithm',
+  'x-goog-signature',
+]);
+
+function shouldAttachSha256Checksum(uploadUrl: string): boolean {
+  try {
+    const base = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(uploadUrl, base);
+    let isPresignedCloudUrl = false;
+    let signedHeadersParam: string | null = null;
+
+    for (const [key, value] of parsed.searchParams.entries()) {
+      const lowerKey = key.toLowerCase();
+      if (PRESIGNED_CLOUD_QUERY_PARAMS.has(lowerKey)) {
+        isPresignedCloudUrl = true;
+      }
+      if (lowerKey === 'x-amz-signedheaders' || lowerKey === 'x-goog-signedheaders') {
+        signedHeadersParam = value;
+      }
+    }
+
+    if (!isPresignedCloudUrl) {
+      return true;
+    }
+    if (!signedHeadersParam) {
+      return false;
+    }
+    return signedHeadersParam
+      .split(';')
+      .map((h) => h.trim().toLowerCase())
+      .includes('x-amz-checksum-sha256');
+  } catch {
+    return true;
+  }
+}
+
 /**
- * Uploads data directly to a presigned S3/storage PUT URL, computing and attaching
- * an SHA-256 checksum header (x-amz-checksum-sha256) when Web Cryptography API is available.
+ * Uploads data directly to a presigned S3/storage PUT URL.
+ * Materializes Blob/File and typed-array view bodies into a plain ArrayBuffer before PUTting
+ * (avoiding WebKitGTK 4.1 SIGSEGV in webkit_uri_scheme_request_get_http_body on custom URI schemes).
+ * Attaches an SHA-256 checksum header (x-amz-checksum-sha256) when Web Cryptography API is available,
+ * except on presigned AWS/GCS URLs that do not explicitly include it in SignedHeaders.
  */
 export async function uploadToSignedUrl(
   uploadUrl: string,
@@ -80,17 +124,15 @@ export async function uploadToSignedUrl(
   options?: UploadToSignedUrlOptions
 ): Promise<Response> {
   let arrayBuffer: ArrayBuffer;
-  let bodyData: BodyInit;
 
   if (data instanceof ArrayBuffer) {
     arrayBuffer = data;
-    bodyData = data;
   } else if (ArrayBuffer.isView(data)) {
-    arrayBuffer = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
-    bodyData = data as unknown as BodyInit;
+    const copy = new Uint8Array(data.byteLength);
+    copy.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+    arrayBuffer = copy.buffer;
   } else {
     arrayBuffer = await (data as Blob).arrayBuffer();
-    bodyData = data;
   }
 
   const headers: Record<string, string> = { ...(options?.headers || {}) };
@@ -98,8 +140,9 @@ export async function uploadToSignedUrl(
     headers['Content-Type'] = contentType;
   }
 
-  // Transparently compute SHA-256 checksum if Web Cryptography API is available
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
+  // Transparently compute SHA-256 checksum when Web Cryptography API is available
+  // and the target URL is not a presigned cloud URL that omits it from SignedHeaders.
+  if (shouldAttachSha256Checksum(uploadUrl) && typeof crypto !== 'undefined' && crypto.subtle) {
     try {
       const hashBuffer = await crypto.subtle.digest('SHA-256', arrayBuffer);
       const hashBytes = new Uint8Array(hashBuffer);
@@ -119,7 +162,7 @@ export async function uploadToSignedUrl(
   const response = await rawFetch(uploadUrl, {
     method: 'PUT',
     headers,
-    body: bodyData,
+    body: arrayBuffer,
   });
 
   if (!response.ok) {
