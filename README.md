@@ -8,6 +8,7 @@ Generic, product-agnostic TypeScript utilities for web applications.
 - **`@tingdahl/tsutils/proto`**: Generic protobuf inspection and logging interceptor that hooks `.encode()` and `.decode()` across namespace hierarchies.
 - **`@tingdahl/tsutils/ui`**: Single-Page Application (SPA) panel/page management lifecycle handler (`PageManager`, `PanelHandler`, `PanelLoader`).
 - **`@tingdahl/tsutils/zip`**: Zero-dependency standard ZIP archive writer and reader (`ZipWriter`, `unzipEntries`, `calculateCrc32`).
+- **`@tingdahl/tsutils/logging`**: Browser console and global error interception, device summary detection, deduplicated/rate-limited client log queuing, and batched HTTP log transport (`ConsoleInterceptor`, `ClientLogQueue`, `HttpLogTransport`, `getDeviceSummary`).
 
 ## Installation
 

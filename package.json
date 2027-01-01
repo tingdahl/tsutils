@@ -68,6 +68,10 @@
     "./e2e": {
       "types": "./dist/e2e/index.d.ts",
       "import": "./dist/e2e/index.js"
+    },
+    "./logging": {
+      "types": "./dist/logging/index.d.ts",
+      "import": "./dist/logging/index.js"
     }
   },
   "files": [
@@ -95,7 +99,8 @@
     "device",
     "terms",
     "legal",
-    "tools"
+    "tools",
+    "logging"
   ],
   "author": "Kristofer Tingdahl",
   "license": "ISC",
